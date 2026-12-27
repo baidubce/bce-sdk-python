@@ -1067,19 +1067,23 @@ class BosClient(BceBaseClient):
 
     @staticmethod
     def _save_body_to_file(http_response, response, file_name, buf_size=16 * 1024, progress_callback=None):
-        f = open(file_name, 'wb')
         try:
-            # Added progress bar monitoring
-            if progress_callback:
-                file_size = int(response.metadata.content_length)
+            # Use the final response, which may be a redirect target or a range.
+            length = http_response.getheader('Content-Length')
+            file_size = int(length) if length is not None else None
+            stream = http_response
+            if progress_callback and file_size is not None:
                 stream = utils.make_progress_adapter(http_response, progress_callback, file_size)
-            else:
-                stream = http_response
 
-            shutil.copyfileobj(stream, f, buf_size)
-            http_response.close()
+            with open(file_name, 'wb') as f:
+                shutil.copyfileobj(stream, f, buf_size)
+                # A sized HTTPResponse.read() can reach EOF without raising IncompleteRead.
+                written = f.tell()
+                if file_size is not None and written != file_size:
+                    raise BceClientError(
+                        'Incomplete BOS download: expected %d bytes, received %d' % (file_size, written))
         finally:
-            f.close()
+            http_response.close()
         return True
 
     @staticmethod
